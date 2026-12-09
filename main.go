@@ -32,6 +32,8 @@ var webFiles embed.FS
 // A reverse proxy sets this header to restrict an unauthenticated LAN view.
 const readOnlyHeader = "X-SoftRouter-Read-Only"
 
+const dailyTrafficDays = 7
+
 type config struct {
 	Listen       string      `json:"listen"`
 	Database     string      `json:"database"`
@@ -100,23 +102,29 @@ type trafficPoint struct {
 	Down int64     `json:"down"`
 }
 
+type dailyTrafficPoint struct {
+	Date  string `json:"date"`
+	Total *int64 `json:"total"`
+}
+
 type overview struct {
-	Demo         bool            `json:"demo"`
-	Gateway      string          `json:"gateway"`
-	RouterOnline bool            `json:"routerOnline"`
-	UpdatedAt    time.Time       `json:"updatedAt"`
-	Today        *int64          `json:"today"`
-	UploadRate   *float64        `json:"uploadRate"`
-	DownloadRate *float64        `json:"downloadRate"`
-	Devices      *int            `json:"devices"`
-	Nodes        []nodeView      `json:"nodes"`
-	Connections  []connectionRow `json:"connections"`
-	Traffic      []trafficPoint  `json:"traffic"`
-	Interval     int64           `json:"interval"`
-	Groups       int             `json:"groups"`
-	RoutingLabel string          `json:"routingLabel"`
-	IPEditable   bool            `json:"ipEditable"`
-	Message      string          `json:"message"`
+	Demo         bool                `json:"demo"`
+	Gateway      string              `json:"gateway"`
+	RouterOnline bool                `json:"routerOnline"`
+	UpdatedAt    time.Time           `json:"updatedAt"`
+	Today        *int64              `json:"today"`
+	UploadRate   *float64            `json:"uploadRate"`
+	DownloadRate *float64            `json:"downloadRate"`
+	Devices      *int                `json:"devices"`
+	Nodes        []nodeView          `json:"nodes"`
+	Connections  []connectionRow     `json:"connections"`
+	Traffic      []trafficPoint      `json:"traffic"`
+	DailyTraffic []dailyTrafficPoint `json:"dailyTraffic"`
+	Interval     int64               `json:"interval"`
+	Groups       int                 `json:"groups"`
+	RoutingLabel string              `json:"routingLabel"`
+	IPEditable   bool                `json:"ipEditable"`
+	Message      string              `json:"message"`
 }
 
 type app struct {
@@ -355,13 +363,13 @@ func (a *app) handleOverview(w http.ResponseWriter, r *http.Request) {
 			view.Nodes[1].DialIP = demoNewIP
 		}
 	} else {
-		series, today, err := a.traffic(r.Context(), time.Now(), count, seconds)
+		series, daily, err := a.traffic(r.Context(), now, count, seconds)
 		if err != nil {
 			log.Printf("读取流量记录: %v", err)
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "读取流量记录失败"})
 			return
 		}
-		view.Traffic, view.Today = series, today
+		view.Traffic, view.DailyTraffic, view.Today = series, daily, daily[len(daily)-1].Total
 		a.loadDialIPs(r.Context(), &view)
 	}
 	if r.Header.Get(readOnlyHeader) == "1" {
@@ -384,7 +392,7 @@ func rangeInfo(name string) (int, int64) {
 	}
 }
 
-func (a *app) traffic(ctx context.Context, now time.Time, count int, seconds int64) ([]trafficPoint, *int64, error) {
+func (a *app) traffic(ctx context.Context, now time.Time, count int, seconds int64) ([]trafficPoint, []dailyTrafficPoint, error) {
 	last := now.Unix() / seconds * seconds
 	start := last - int64(count-1)*seconds
 	rows, err := a.db.QueryContext(ctx, `SELECT time / ? * ? AS bucket, SUM(up), SUM(down) FROM traffic
@@ -417,14 +425,39 @@ func (a *app) traffic(ctx context.Context, now time.Time, count int, seconds int
 	if !hasSamples {
 		series = nil
 	}
+	daily, err := a.dailyTraffic(ctx, now)
+	return series, daily, err
+}
+
+func (a *app) dailyTraffic(ctx context.Context, now time.Time) ([]dailyTrafficPoint, error) {
 	local := now.In(a.zone)
 	midnight := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, a.zone)
-	var total sql.NullInt64
-	err = a.db.QueryRowContext(ctx, `SELECT SUM(up + down) FROM traffic WHERE time >= ?`, midnight.Unix()).Scan(&total)
-	if !total.Valid {
-		return series, nil, err
+	first := midnight.AddDate(0, 0, 1-dailyTrafficDays)
+	// Recent calendar days in Asia/Shanghai use a fixed UTC+8 offset.
+	rows, err := a.db.QueryContext(ctx, `
+		WITH RECURSIVE days(day) AS (
+			VALUES (?) UNION ALL SELECT day + 86400 FROM days WHERE day < ?
+		)
+		SELECT day, (SELECT SUM(up + down) FROM traffic WHERE time >= day AND time < day + 86400 AND time <= ?)
+		FROM days ORDER BY day`, first.Unix(), midnight.Unix(), now.Unix())
+	if err != nil {
+		return nil, err
 	}
-	return series, &total.Int64, err
+	defer rows.Close()
+	daily := make([]dailyTrafficPoint, 0, dailyTrafficDays)
+	for rows.Next() {
+		var day int64
+		var total sql.NullInt64
+		if err := rows.Scan(&day, &total); err != nil {
+			return nil, err
+		}
+		point := dailyTrafficPoint{Date: time.Unix(day, 0).In(a.zone).Format(time.DateOnly)}
+		if total.Valid {
+			point.Total = &total.Int64
+		}
+		daily = append(daily, point)
+	}
+	return daily, rows.Err()
 }
 
 func (a *app) nodesLocked(now time.Time) []nodeView {

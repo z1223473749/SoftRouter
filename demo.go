@@ -14,7 +14,12 @@ const (
 
 func demoOverview(zone *time.Location, count int, seconds int64, includeConnections bool) overview {
 	now := time.Now().In(zone)
-	up, down, today, devices := 3.575e6, 12.525e6, int64(38600000000), 12
+	up, down, devices := 3.575e6, 12.525e6, 12
+	daily := make([]dailyTrafficPoint, 0, dailyTrafficDays)
+	for i, total := range [...]int64{52.7e9, 43.2e9, 61.6e9, 28.9e9, 72.4e9, 49.1e9, 38.6e9} {
+		day := now.AddDate(0, 0, i+1-dailyTrafficDays)
+		daily = append(daily, dailyTrafficPoint{Date: day.Format(time.DateOnly), Total: &total})
+	}
 	start := time.Unix(now.Unix()/seconds*seconds, 0).Add(-time.Duration(count-1) * time.Duration(seconds) * time.Second)
 	series := make([]trafficPoint, count)
 	for i := range series {
@@ -48,7 +53,7 @@ func demoOverview(zone *time.Location, count int, seconds int64, includeConnecti
 				Seen: now.Add(-time.Duration(i*8+4) * time.Second)}
 		}
 	}
-	return overview{Demo: true, Gateway: "192.168.8.23", RouterOnline: true, UpdatedAt: now, Today: &today,
-		UploadRate: &up, DownloadRate: &down, Devices: &devices, Nodes: nodes, Connections: rows, Traffic: series,
+	return overview{Demo: true, Gateway: "192.168.8.23", RouterOnline: true, UpdatedAt: now, Today: daily[len(daily)-1].Total,
+		UploadRate: &up, DownloadRate: &down, Devices: &devices, Nodes: nodes, Connections: rows, Traffic: series, DailyTraffic: daily,
 		Interval: seconds, Groups: 2, RoutingLabel: "双节点分流中", IPEditable: true}
 }

@@ -90,7 +90,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="shell">
+  <div class="shell" :class="{ 'connections-page': activePage === 'connections' }">
     <aside class="sidebar">
       <a class="brand" href="#/overview">
         <span class="brand-icon"><Network :size="24" :stroke-width="1.9" /></span>
