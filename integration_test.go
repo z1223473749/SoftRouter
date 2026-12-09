@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -154,5 +155,28 @@ func TestSecondSelectorFailureRollsBackFirst(t *testing.T) {
 	}
 	if got := a.active; !reflect.DeepEqual(got, map[string]string{"route-a": "a", "route-b": "b"}) {
 		t.Fatalf("failed to restore previous selectors: %v", got)
+	}
+}
+
+func TestConnectionLogKeepsLatestThousand(t *testing.T) {
+	a := &app{connections: map[string]connectionRow{}}
+	sample := clashConnections{Connections: make([]clashConnection, connectionLimit+1)}
+	for i := range sample.Connections {
+		sample.Connections[i] = clashConnection{ID: fmt.Sprintf("id-%04d", i), Up: 1}
+	}
+	now := time.Now()
+	a.updateRouter(sample, now, nil, nil, nil)
+	if len(a.router.Connections) != connectionLimit || len(a.connections) != connectionLimit {
+		t.Fatal("log and backing store must both enforce the retention limit")
+	}
+	evicted := sample.Connections[connectionLimit].ID
+	a.updateRouter(sample, now.Add(time.Hour), nil, nil, nil)
+	if _, exists := a.connections[evicted]; exists || !a.router.Connections[0].Seen.Equal(now) {
+		t.Fatal("idle connections should neither reappear nor expire based on time")
+	}
+	sample.Connections[connectionLimit].Up++
+	a.updateRouter(sample, now.Add(2*time.Hour), nil, nil, nil)
+	if a.router.Connections[0].ID != evicted || len(a.connections) != connectionLimit {
+		t.Fatal("new traffic should return the connection to the front and evict an older entry")
 	}
 }

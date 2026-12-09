@@ -119,27 +119,28 @@ type overview struct {
 }
 
 type app struct {
-	cfg           config
-	demo          bool
-	db            *sql.DB
-	zone          *time.Location
-	password      string
-	clashSecret   string
-	nodeIPSocket  string
-	client        *http.Client
-	networks      []netip.Prefix
-	mu            sync.Mutex
-	routeMu       sync.Mutex
-	router        overview
-	connections   map[string]connectionRow
-	devices       map[string]time.Time
-	cloud         map[string]cloudNode
-	awsMessage    string
-	routingNotice string
-	probes        map[string]probeState
-	active        map[string]string
-	recovery      routeRecovery
-	demoIPApplied bool
+	cfg              config
+	demo             bool
+	db               *sql.DB
+	zone             *time.Location
+	password         string
+	clashSecret      string
+	nodeIPSocket     string
+	client           *http.Client
+	networks         []netip.Prefix
+	mu               sync.Mutex
+	routeMu          sync.Mutex
+	router           overview
+	connections      map[string]connectionRow
+	connectionSample map[string]connectionTransfer
+	devices          map[string]time.Time
+	cloud            map[string]cloudNode
+	awsMessage       string
+	routingNotice    string
+	probes           map[string]probeState
+	active           map[string]string
+	recovery         routeRecovery
+	demoIPApplied    bool
 }
 
 func main() {
@@ -320,6 +321,7 @@ func (a *app) protect(next http.Handler) http.Handler {
 
 func (a *app) handleOverview(w http.ResponseWriter, r *http.Request) {
 	count, seconds := rangeInfo(r.URL.Query().Get("range"))
+	includeConnections := r.URL.Query().Get("connections") != "0"
 	now := time.Now()
 	a.mu.Lock()
 	view := a.router
@@ -335,7 +337,7 @@ func (a *app) handleOverview(w http.ResponseWriter, r *http.Request) {
 	a.mu.Unlock()
 	view.Interval = seconds
 	if a.demo {
-		view = demoOverview(a.zone, count, seconds)
+		view = demoOverview(a.zone, count, seconds, includeConnections)
 		if demoIPApplied {
 			view.Nodes[1].DialIP = demoNewIP
 		}
@@ -351,6 +353,9 @@ func (a *app) handleOverview(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Header.Get(readOnlyHeader) == "1" {
 		view.IPEditable = false
+	}
+	if !includeConnections {
+		view.Connections = nil
 	}
 	writeJSON(w, http.StatusOK, view)
 }

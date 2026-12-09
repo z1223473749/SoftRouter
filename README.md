@@ -1,6 +1,6 @@
 # SoftRouter
 
-运行在 Linux 软路由上的内网看板。sing-box 负责转发，SoftRouter 通过本机 Clash API 采集流量、活跃设备和最近连接，并管理两个出口的自动分流与故障恢复。AWS Lightsail 提供节点的公网 IP、入站、出站和月度额度。SQLite 保存汇总流量，最近连接只在内存里短期保留。
+运行在 Linux 软路由上的内网看板。sing-box 负责转发，SoftRouter 通过本机 Clash API 采集流量、活跃设备和最近连接，并管理两个出口的自动分流与故障恢复。AWS Lightsail 提供节点的公网 IP、入站、出站和月度额度。SQLite 保存汇总流量，连接记录页从内存读取最新 1000 条，默认每页 50 条。
 
 **从零搭建或接入现有软路由，请按 [部署与使用指南](docs/deployment.md) 操作。** 指南包括 Lightsail 和 Hysteria 2 搭建、完整的 sing-box 双节点示例、AWS 只读权限、systemd 部署、内网免登录看板和故障排查。
 

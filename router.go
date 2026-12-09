@@ -20,7 +20,7 @@ import (
 const (
 	routerInterval   = 5 * time.Second
 	deviceWindow     = 5 * time.Minute
-	connectionWindow = 15 * time.Minute
+	connectionLimit  = 1000
 	trafficRetention = 8 * 24 * time.Hour
 	failoverChecks   = 3
 	standbyChecks    = 2
@@ -28,21 +28,28 @@ const (
 )
 
 type clashConnections struct {
-	Upload      int64 `json:"uploadTotal"`
-	Download    int64 `json:"downloadTotal"`
-	Connections []struct {
-		ID       string   `json:"id"`
-		Up       int64    `json:"upload"`
-		Down     int64    `json:"download"`
-		Chains   []string `json:"chains"`
-		Metadata struct {
-			SourceIP      string `json:"sourceIP"`
-			Host          string `json:"host"`
-			DestinationIP string `json:"destinationIP"`
-			Port          string `json:"destinationPort"`
-			Network       string `json:"network"`
-		} `json:"metadata"`
-	} `json:"connections"`
+	Upload      int64             `json:"uploadTotal"`
+	Download    int64             `json:"downloadTotal"`
+	Connections []clashConnection `json:"connections"`
+}
+
+type clashConnection struct {
+	ID       string   `json:"id"`
+	Up       int64    `json:"upload"`
+	Down     int64    `json:"download"`
+	Chains   []string `json:"chains"`
+	Metadata struct {
+		SourceIP      string `json:"sourceIP"`
+		Host          string `json:"host"`
+		DestinationIP string `json:"destinationIP"`
+		Port          string `json:"destinationPort"`
+		Network       string `json:"network"`
+	} `json:"metadata"`
+}
+
+type connectionTransfer struct {
+	up   int64
+	down int64
 }
 
 type probeState struct {
@@ -142,9 +149,32 @@ func (a *app) updateRouter(sample clashConnections, now time.Time, apiErr error,
 		a.router.Message = "等待 sing-box Clash API"
 	} else {
 		a.router.UpdatedAt = now
+		a.updateConnections(sample.Connections, now)
 	}
-	for _, conn := range sample.Connections {
+	for device, seen := range a.devices {
+		if now.Sub(seen) >= deviceWindow {
+			delete(a.devices, device)
+		}
+	}
+	a.router.Devices = nil
+	if apiErr == nil {
+		total := len(a.devices)
+		a.router.Devices = &total
+	}
+}
+
+// updateConnections runs with a.mu held. The previous sample's byte counters
+// prevent live connections outside the retained log from reappearing as new.
+func (a *app) updateConnections(sample []clashConnection, now time.Time) {
+	transfers := make(map[string]connectionTransfer, len(sample))
+	changed := false
+	for _, conn := range sample {
 		if conn.ID == "" {
+			continue
+		}
+		transfer := connectionTransfer{up: conn.Up, down: conn.Down}
+		transfers[conn.ID] = transfer
+		if previous, ok := a.connectionSample[conn.ID]; ok && previous == transfer {
 			continue
 		}
 		source := conn.Metadata.SourceIP
@@ -160,10 +190,6 @@ func (a *app) updateRouter(sample clashConnections, now time.Time, apiErr error,
 		}
 		if target == "" {
 			target = "未知目标"
-		}
-		old, seen := a.connections[conn.ID]
-		if seen && old.Up == conn.Up && old.Down == conn.Down {
-			continue
 		}
 		if a.isClient(source) {
 			a.devices[source] = now
@@ -185,23 +211,14 @@ func (a *app) updateRouter(sample clashConnections, now time.Time, apiErr error,
 		}
 		a.connections[conn.ID] = connectionRow{ID: conn.ID, Source: source, Target: target,
 			Protocol: strings.ToUpper(conn.Metadata.Network), Node: node, Up: conn.Up, Down: conn.Down, Seen: now}
+		changed = true
 	}
-	for device, seen := range a.devices {
-		if now.Sub(seen) >= deviceWindow {
-			delete(a.devices, device)
-		}
-	}
-	a.router.Devices = nil
-	if apiErr == nil {
-		total := len(a.devices)
-		a.router.Devices = &total
+	a.connectionSample = transfers
+	if !changed {
+		return
 	}
 	rows := make([]connectionRow, 0, len(a.connections))
-	for id, row := range a.connections {
-		if now.Sub(row.Seen) > connectionWindow {
-			delete(a.connections, id)
-			continue
-		}
+	for _, row := range a.connections {
 		rows = append(rows, row)
 	}
 	sort.Slice(rows, func(i, j int) bool {
@@ -210,8 +227,11 @@ func (a *app) updateRouter(sample clashConnections, now time.Time, apiErr error,
 		}
 		return rows[i].Seen.After(rows[j].Seen)
 	})
-	if len(rows) > 60 {
-		rows = rows[:60]
+	if len(rows) > connectionLimit {
+		for _, row := range rows[connectionLimit:] {
+			delete(a.connections, row.ID)
+		}
+		rows = rows[:connectionLimit]
 	}
 	a.router.Connections = rows
 }

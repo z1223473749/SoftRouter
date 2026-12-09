@@ -273,7 +273,7 @@ server {
 1. 在软路由确认 `sing-box.service` 和 `softrouter.service` 均在运行，看板显示两节点健康。首次启动时 AWS 指标可能要等到同步成功后出现。
 2. 在两台分属不同组的测试设备上访问可信的公网 IP 查询服务。对比两个查询结果和 Lightsail 绑定的地址，确认源设备规则生效。原 DHCP 网关可用于恢复测试设备。
 3. 在测试环境或维护时段模拟单节点中断，确认新连接切去健康出口。探测每 20 秒一轮，连续 3 次异常才判定离开当前线路，目标至少连续通过 2 次。健康备用出口接管期间，首选节点连续通过 6 次探测且额度可用后自动回迁。故障发生前的连接可能需要客户端重连。
-4. 核对入站、出站、双向已用、估算剩余和最近活动。设备数按最近 5 分钟活跃的来源 IP 去重，最近连接最多显示 60 条，记录只在内存里暂存。打开或刷新页面读取本机数据，后台独立每 5 分钟同步 Lightsail。
+4. 在网络概览核对入站、出站、双向已用和估算剩余，活跃设备按最近 5 分钟的来源 IP 去重。在连接记录页查看最近活动，默认每页 50 条。进程在内存里滚动保留最新 1000 条连接明细，重启看板后从新观测重新累计。打开或刷新页面读取本机数据，后台独立每 5 分钟同步 Lightsail。
 
 月额度按 AWS 的同区域同套餐额度池估算。看板把当月 `NetworkIn` 和 `NetworkOut` 按小时汇总。上报延迟、同池实例变化或月中删除的实例都可能让估算与账单不同，费用以 AWS Billing 为准。[Lightsail 指标](https://docs.aws.amazon.com/lightsail/latest/userguide/amazon-lightsail-viewing-instance-health-metrics.html) · [流量额度规则](https://docs.aws.amazon.com/lightsail/latest/userguide/amazon-lightsail-faq-data-transfer-allowance.html)
 
