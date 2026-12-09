@@ -1,6 +1,6 @@
 <script setup>
 import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { ArrowLeftRight, CircleHelp, ExternalLink, Globe2, LayoutGrid, Network, RefreshCw, Server, ShieldCheck } from '@lucide/vue'
+import { ArrowLeftRight, CircleHelp, ExternalLink, Globe2, LayoutGrid, RefreshCw, Server, ShieldCheck } from '@lucide/vue'
 import AppToast from './components/AppToast.vue'
 import ConnectionRecords from './pages/ConnectionRecords.vue'
 import DirectWhitelist from './pages/DirectWhitelist.vue'
@@ -95,7 +95,7 @@ onUnmounted(() => {
   <div class="shell" :class="{ 'connections-page': activePage === 'connections' }">
     <aside class="sidebar">
       <a class="brand" href="#/overview">
-        <span class="brand-icon"><Network :size="24" :stroke-width="1.9" /></span>
+        <img class="brand-icon" src="/softrouter-logo.svg" alt="" width="43" height="43">
         <span>SoftRouter<small>软路由管理</small></span>
       </a>
       <nav aria-label="主导航">

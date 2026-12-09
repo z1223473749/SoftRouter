@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64" role="img" aria-labelledby="title">
+  <title id="title">SoftRouter</title>
+  <rect width="64" height="64" rx="17" fill="#E0F8EE"/>
+  <path d="M22 26c0-6-1.8-10.1-5.7-13.5M42 26c0-6 1.8-10.1 5.7-13.5" fill="none" stroke="#235C51" stroke-width="3.7" stroke-linecap="round"/>
+  <rect x="9.5" y="23.5" width="45" height="28" rx="12" fill="#A2E7CE" stroke="#235C51" stroke-width="3.5"/>
+  <g fill="#235C51">
+    <ellipse cx="24" cy="36.3" rx="2.15" ry="2.55"/>
+    <ellipse cx="40" cy="36.3" rx="2.15" ry="2.55"/>
+  </g>
+  <path d="M28.9 40.6a3.5 3.5 0 0 0 6.2 0" fill="none" stroke="#235C51" stroke-width="2.25" stroke-linecap="round"/>
+  <g fill="#F5AC96">
+    <ellipse cx="17.7" cy="40.2" rx="2.6" ry="1.65"/>
+    <ellipse cx="46.3" cy="40.2" rx="2.6" ry="1.65"/>
+  </g>
+</svg>
