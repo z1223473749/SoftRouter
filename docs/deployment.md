@@ -329,7 +329,25 @@ sudo systemctl restart softrouter.service
 4. 用 `sudo sing-box check -c /etc/sing-box/config.json` 校验，按现有服务方式加载一次 sing-box 配置。之后在 SoftRouter 管理入口打开「静态域名」，新增原路由中的映射。sing-box 会在后续查询中刷新 hosts 文件，终端已有的 DNS 缓存会在过期后更新。内网只读入口可以查看映射。
 5. 在 DNS 查询已通过软路由的终端上执行 `nslookup whats.ws.qiuya.cc`。如果新增的是 `whats.ws.qiuya.cc → 192.168.8.5`，应看到该内网地址。停用或删除映射后，该域名回到原有 DNS 规则。
 
-## 9. 排查速查
+## 9. 直连白名单
+
+1. 在 `/etc/softrouter/config.json` 增加 `"direct_whitelist_path": "/var/lib/softrouter/direct-whitelist.json"`，升级并启动 SoftRouter，使其创建规则文件。sing-box 服务需能够读取该文件。该文件由 SoftRouter 管理，编辑时自动原子替换。[本地规则集](https://sing-box.sagernet.org/configuration/rule-set/)
+2. 在现有 sing-box 的 `route.rule_set` 追加以下条目，并在 `dns` 中设置 `"reverse_mapping": true`。这样按域名连接远程桌面时，软路由也能用经它解析的 DNS 应答识别目标域名。[DNS 反向映射](https://sing-box.sagernet.org/configuration/dns/#reverse_mapping)
+
+   ```json
+   { "type": "local", "tag": "softrouter-direct-whitelist", "format": "source", "path": "/var/lib/softrouter/direct-whitelist.json" }
+   ```
+
+3. 在 `route.rules` 中，将这条规则放在 DNS 劫持及已有协议识别规则之后、设备分组和其他代理规则之前。`direct` 填现有直连出站的标签。
+
+   ```json
+   { "rule_set": "softrouter-direct-whitelist", "action": "route", "outbound": "direct" }
+   ```
+
+4. 校验并加载一次 sing-box 配置，然后在管理入口打开「白名单」，添加单个 IPv4、IPv6 或完整域名。规则更新会由 sing-box 自动加载。启用状态会匹配目标的 TCP 和 UDP 流量，因此标准及自定义远程桌面端口都适用。停用后新连接按原有规则处理，已建立的连接可断开并重连来验证。
+5. 使用 `mstsc` 连接目标，从「连接记录」查看对应连接的出口是否为「直连」。用域名连接时，Windows 的 DNS 查询须经过软路由。若 Windows 已缓存旧结果，可运行 `ipconfig /flushdns` 后重连。多个域名共用 IP 时，反向映射可能被其他域名更新；固定地址的远程桌面可直接把目标 IP 加入白名单。使用远程桌面网关时，白名单填写 Windows 实际连接的网关地址。
+
+## 10. 排查速查
 
 | 现象 | 检查 |
 | --- | --- |
@@ -340,3 +358,4 @@ sudo systemctl restart softrouter.service
 | 内网端口访问失败 | 用 `ss -ltn 'sport = :8780'` 核对监听，用 `nginx -t` 核对站点和网段 |
 | IP 已绑但暂无应用按钮 | 核对 AWS 同步、SSH 管理入口、换址套接字是否启用，以及新旧地址是否确实不同 |
 | 静态域名已启用但仍返回原地址 | 检查终端 DNS 查询是否经过软路由、两个服务中的文件路径是否一致、hosts 规则是否在原 DNS 规则之前，以及终端 DNS 缓存 |
+| 远程桌面仍走代理 | 核对 Windows 实际连接的是目标还是远程桌面网关、域名查询是否经过软路由，以及直连白名单规则是否位于代理规则之前 |

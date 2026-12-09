@@ -197,6 +197,36 @@ tbody tr:hover { background: #f7fbf9; cursor: pointer; }
 .ip-dialog .ip-diff dd { text-align: left; font-family: ui-monospace, monospace; font-size: 12px; font-weight: 700; }
 .ip-dialog .ip-error { color: #944a46; }
 
+.record-add { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.managed-records table { min-width: 0; }
+.managed-records tbody tr:hover { cursor: default; }
+.record-value { white-space: normal; overflow-wrap: anywhere; }
+.domain-mobile-ip { display: none; }
+.record-status { width: 14%; }
+.record-actions { width: 124px; }
+.managed-records .health { display: inline-flex; }
+.record-buttons { display: flex; gap: 5px; justify-content: flex-end; }
+.record-buttons .icon-button { width: 29px; height: 29px; border-radius: 8px; }
+.record-delete:hover, .dialog .record-error { color: #944a46; }
+.record-confirm-delete { background: #a44a46; border-color: #a44a46; }
+.record-form { margin-top: 15px; }
+.record-form label { display: grid; gap: 6px; margin-top: 11px; font-size: 12px; font-weight: 680; }
+.record-form input:not([type='checkbox']) { width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: #f9fbfa; color: var(--ink); }
+.record-form .record-check { display: flex; align-items: center; gap: 7px; }
+.record-check input { margin: 0; accent-color: var(--accent); }
+.record-summary { overflow-wrap: anywhere; }
+@media (max-width: 540px) {
+  .managed-records .panel-heading { flex-wrap: nowrap; }
+  .managed-records th, .managed-records td { padding-inline: 8px; }
+  .domain-address { display: none; }
+  .domain-name .domain-mobile-ip { display: inline; }
+  .record-value .domain-mobile-ip { display: block; margin-top: 3px; color: var(--muted); }
+  .record-status { width: auto; }
+  .record-actions { width: 99px; }
+  .record-buttons { gap: 3px; }
+  .record-buttons .icon-button { width: 25px; height: 28px; }
+}
+
 @media (min-width: 1500px) {
   .metric { min-height: 140px; padding-inline: 20px; }
   .traffic-panel, .statistics-panel, .nodes-panel { padding: 20px; }
@@ -237,4 +267,10 @@ tbody tr:hover { background: #f7fbf9; cursor: pointer; }
 }
 @media (max-width: 405px) {
   .sidebar nav a svg { display: none; }
+}
+@media (max-width: 360px) {
+  .sidebar { flex-wrap: wrap; }
+  .sidebar nav { flex-basis: 100%; }
+  .sidebar nav a { flex: 1; justify-content: center; }
+  .toast-viewport { top: 152px; }
 }

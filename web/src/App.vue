@@ -1,8 +1,9 @@
 <script setup>
 import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { ArrowLeftRight, CircleHelp, ExternalLink, Globe2, LayoutGrid, Network, RefreshCw, Server } from '@lucide/vue'
+import { ArrowLeftRight, CircleHelp, ExternalLink, Globe2, LayoutGrid, Network, RefreshCw, Server, ShieldCheck } from '@lucide/vue'
 import AppToast from './components/AppToast.vue'
 import ConnectionRecords from './pages/ConnectionRecords.vue'
+import DirectWhitelist from './pages/DirectWhitelist.vue'
 import NetworkOverview from './pages/NetworkOverview.vue'
 import StaticDomains from './pages/StaticDomains.vue'
 
@@ -10,14 +11,15 @@ const links = [
   { id: 'overview', href: '#/overview', label: '网络概览', icon: LayoutGrid },
   { id: 'connections', href: '#/connections', label: '连接记录', icon: ArrowLeftRight },
   { id: 'static-domains', href: '#/static-domains', label: '静态域名', icon: Globe2 },
+  { id: 'direct-whitelist', href: '#/direct-whitelist', label: '白名单', icon: ShieldCheck },
 ]
 const activePage = ref(pageFromHash())
 const pageTitle = computed(() => links.find(link => link.id === activePage.value).label)
 const data = ref(null)
 const range = ref('24h')
 const refreshing = ref(false)
-const staticDomains = ref(null)
-const pageRefreshing = computed(() => activePage.value === 'static-domains' ? staticDomains.value?.busy : refreshing.value)
+const managedPage = ref(null)
+const pageRefreshing = computed(() => managedPage.value?.busy ?? refreshing.value)
 const problem = ref('')
 const notice = ref(null)
 let timer
@@ -63,8 +65,8 @@ function setRange(value) {
 }
 
 function refresh() {
-  if (activePage.value === 'static-domains') {
-    staticDomains.value?.load(true)
+  if (managedPage.value) {
+    managedPage.value.load(true)
   } else {
     load({ spinner: true, acknowledge: true })
   }
@@ -121,7 +123,8 @@ onUnmounted(() => {
       <div class="content">
         <NetworkOverview v-if="activePage === 'overview'" :data="data" :range="range" @set-range="setRange" @reload="load()" @notify="notify" />
         <ConnectionRecords v-else-if="activePage === 'connections'" :data="data" />
-        <StaticDomains v-else ref="staticDomains" @notify="notify" />
+        <StaticDomains v-else-if="activePage === 'static-domains'" ref="managedPage" @notify="notify" />
+        <DirectWhitelist v-else ref="managedPage" @notify="notify" />
         <footer class="page-footer"><span>{{ activePage === 'overview' ? '流量来自 sing-box · 额度来自 AWS Lightsail 指标' : activePage === 'connections' ? '连接记录来自 sing-box' : '' }}</span><span>SoftRouter</span></footer>
       </div>
     </main>

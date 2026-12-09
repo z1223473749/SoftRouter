@@ -17,6 +17,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"sync"
 	"syscall"
@@ -35,18 +36,19 @@ const readOnlyHeader = "X-SoftRouter-Read-Only"
 const dailyTrafficDays = 7
 
 type config struct {
-	Listen       string      `json:"listen"`
-	Database     string      `json:"database"`
-	Gateway      string      `json:"gateway"`
-	ClashURL     string      `json:"clash_url"`
-	StaticHosts  string      `json:"static_hosts_path"`
-	ClientCIDRs  []string    `json:"client_cidrs"`
-	Nodes        []nodeSpec  `json:"nodes"`
-	Groups       []groupSpec `json:"groups"`
-	AutoFailover bool        `json:"auto_failover"`
-	SlowMS       int         `json:"slow_ms"`
-	ProbeURL     string      `json:"probe_url"`
-	QuotaPercent int         `json:"quota_switch_percent"`
+	Listen          string      `json:"listen"`
+	Database        string      `json:"database"`
+	Gateway         string      `json:"gateway"`
+	ClashURL        string      `json:"clash_url"`
+	StaticHosts     string      `json:"static_hosts_path"`
+	DirectWhitelist string      `json:"direct_whitelist_path"`
+	ClientCIDRs     []string    `json:"client_cidrs"`
+	Nodes           []nodeSpec  `json:"nodes"`
+	Groups          []groupSpec `json:"groups"`
+	AutoFailover    bool        `json:"auto_failover"`
+	SlowMS          int         `json:"slow_ms"`
+	ProbeURL        string      `json:"probe_url"`
+	QuotaPercent    int         `json:"quota_switch_percent"`
 }
 
 type nodeSpec struct {
@@ -140,6 +142,7 @@ type app struct {
 	mu               sync.Mutex
 	routeMu          sync.Mutex
 	staticDomainsMu  sync.Mutex
+	whitelistMu      sync.Mutex
 	router           overview
 	connections      map[string]connectionRow
 	connectionSample map[string]connectionTransfer
@@ -188,6 +191,7 @@ func run() error {
 			return err
 		}
 		defer cleanup()
+		cfg.DirectWhitelist = filepath.Join(filepath.Dir(cfg.StaticHosts), "direct-whitelist.json")
 	}
 	if *listen != "" {
 		cfg.Listen = *listen
@@ -233,6 +237,14 @@ func run() error {
 	if err := a.validate(); err != nil {
 		return err
 	}
+	if cfg.DirectWhitelist != "" {
+		if cfg.StaticHosts != "" && filepath.Clean(cfg.StaticHosts) == filepath.Clean(cfg.DirectWhitelist) {
+			return errors.New("静态域名与白名单需要分别配置文件路径")
+		}
+		if err := initDirectWhitelist(cfg.DirectWhitelist, a.demo); err != nil {
+			return fmt.Errorf("初始化白名单: %w", err)
+		}
+	}
 	if _, err := db.Exec(`DELETE FROM settings WHERE name = 'selected'`); err != nil {
 		return err
 	}
@@ -257,6 +269,7 @@ func run() error {
 	mux.HandleFunc("GET /api/overview", a.handleOverview)
 	mux.HandleFunc("POST /api/node-ip", a.handleNodeIP)
 	a.registerStaticDomains(mux)
+	a.registerDirectWhitelist(mux)
 	mux.Handle("GET /", http.FileServerFS(assets))
 	server := &http.Server{Addr: cfg.Listen, Handler: a.protect(mux), ReadHeaderTimeout: 5 * time.Second}
 	go func() {

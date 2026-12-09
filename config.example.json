@@ -4,6 +4,7 @@
   "gateway": "192.168.50.2",
   "clash_url": "http://127.0.0.1:9090",
   "static_hosts_path": "",
+  "direct_whitelist_path": "",
   "client_cidrs": ["192.168.50.0/24"],
   "nodes": [
     { "id": "hy2-east", "name": "东部出口", "region": "us-east-1", "instance": "router-exit-east" },

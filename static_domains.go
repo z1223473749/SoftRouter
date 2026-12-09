@@ -41,24 +41,32 @@ func (a *app) registerStaticDomains(mux *http.ServeMux) {
 }
 
 func (record *staticDomain) normalize() string {
-	record.Domain = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(record.Domain), "."))
-	if len(record.Domain) > 253 {
-		return "域名不能超过 253 个字符"
-	}
-	for label := range strings.SplitSeq(record.Domain, ".") {
-		if !hostLabel.MatchString(label) {
-			return "请输入有效的域名，例如 nas.example.com"
-		}
-	}
-	if _, err := netip.ParseAddr(record.Domain); err == nil {
-		return "域名不能填写 IP 地址"
+	domain, problem := normalizeHostName(record.Domain)
+	if problem != "" {
+		return problem
 	}
 	ip, err := netip.ParseAddr(strings.TrimSpace(record.IP))
 	if err != nil || ip.Zone() != "" {
 		return "请输入有效的 IPv4 或 IPv6 地址"
 	}
-	record.IP = ip.Unmap().String()
+	record.Domain, record.IP = domain, ip.Unmap().String()
 	return ""
+}
+
+func normalizeHostName(value string) (string, string) {
+	domain := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(value), "."))
+	if len(domain) > 253 {
+		return "", "域名不能超过 253 个字符"
+	}
+	for label := range strings.SplitSeq(domain, ".") {
+		if !hostLabel.MatchString(label) {
+			return "", "请输入有效的域名，例如 nas.example.com"
+		}
+	}
+	if _, err := netip.ParseAddr(domain); err == nil {
+		return "", "域名不能填写 IP 地址"
+	}
+	return domain, ""
 }
 
 // The dedicated hosts file is also the persistent store. sing-box ignores the
@@ -106,13 +114,17 @@ func saveStaticHosts(path string, records map[string]staticDomain) error {
 		}
 		fmt.Fprintf(&content, "%s\t%s\n", record.IP, domain)
 	}
-	file, err := os.CreateTemp(filepath.Dir(path), ".static-hosts-*")
+	return writeManagedFile(path, []byte(content.String()))
+}
+
+func writeManagedFile(path string, content []byte) error {
+	file, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+"-*")
 	if err != nil {
 		return err
 	}
 	defer os.Remove(file.Name())
 	defer file.Close()
-	if _, err := file.WriteString(content.String()); err != nil {
+	if _, err := file.Write(content); err != nil {
 		return err
 	}
 	if err := file.Chmod(0644); err != nil {
