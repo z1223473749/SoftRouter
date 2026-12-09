@@ -17,13 +17,15 @@ import (
 
 const directRuleSetVersion = 3
 
-// sing-box accepts comments in local source rule sets. Keeping disabled
-// entries here lets the dashboard and router share one atomic update.
+// sing-box accepts comments in local source rule sets. Keep the dashboard's
+// disabled entries and remarks in comments alongside the active rules.
 const disabledTargetsMarker = "\n// Disabled targets: "
+const directRemarksMarker = "\n// Remarks: "
 
 type directTarget struct {
-	Target  string `json:"target"`
-	Enabled bool   `json:"enabled"`
+	Target  string  `json:"target"`
+	Enabled bool    `json:"enabled"`
+	Remark  *string `json:"remark,omitempty"`
 }
 
 type directWhitelistView struct {
@@ -53,33 +55,35 @@ func normalizeDirectTarget(target string) (string, string) {
 	return "", "请输入 IPv4、IPv6 或完整域名，地址中无需填写端口"
 }
 
-func readDirectWhitelist(path string) (map[string]bool, error) {
+func readDirectWhitelist(path string) (map[string]directTarget, error) {
 	content, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
 	}
-	source, comment, hasComment := bytes.Cut(content, []byte(disabledTargetsMarker))
+	source, remarksComment, hasRemarks := bytes.Cut(content, []byte(directRemarksMarker))
+	source, comment, hasComment := bytes.Cut(source, []byte(disabledTargetsMarker))
 	var rules directRuleSet
 	decoder := json.NewDecoder(bytes.NewReader(source))
 	decoder.DisallowUnknownFields()
 	if decoder.Decode(&rules) != nil || decoder.Decode(&struct{}{}) != io.EOF || rules.Version != directRuleSetVersion {
 		return nil, errors.New("无效的白名单规则文件")
 	}
-	records := make(map[string]bool)
+	records := make(map[string]directTarget)
 	for _, rule := range rules.Rules {
 		for _, name := range rule.Domains {
 			domain, problem := normalizeHostName(name)
 			if problem != "" {
 				return nil, errors.New(problem)
 			}
-			records[domain] = true
+			records[domain] = directTarget{Target: domain, Enabled: true}
 		}
 		for _, cidr := range rule.IPs {
 			prefix, err := netip.ParsePrefix(cidr)
 			if err != nil || prefix.Bits() != prefix.Addr().BitLen() {
 				return nil, fmt.Errorf("无效的白名单目标 IP %q", cidr)
 			}
-			records[prefix.Addr().Unmap().String()] = true
+			target := prefix.Addr().Unmap().String()
+			records[target] = directTarget{Target: target, Enabled: true}
 		}
 	}
 	if hasComment {
@@ -95,17 +99,32 @@ func readDirectWhitelist(path string) (map[string]bool, error) {
 			if _, exists := records[value]; exists {
 				return nil, fmt.Errorf("白名单目标 %q 重复", value)
 			}
-			records[value] = false
+			records[value] = directTarget{Target: value}
+		}
+	}
+	if hasRemarks {
+		var remarks map[string]*string
+		if err := json.Unmarshal(remarksComment, &remarks); err != nil {
+			return nil, err
+		}
+		for target, record := range records {
+			record.Remark = remarks[target]
+			records[target] = record
 		}
 	}
 	return records, nil
 }
 
-func saveDirectWhitelist(path string, records map[string]bool) error {
+func saveDirectWhitelist(path string, records map[string]directTarget) error {
 	var domains, addresses directRule
 	var disabled []string
+	remarks := make(map[string]*string)
 	for _, target := range slices.Sorted(maps.Keys(records)) {
-		if !records[target] {
+		record := records[target]
+		if record.Remark != nil {
+			remarks[target] = record.Remark
+		}
+		if !record.Enabled {
 			disabled = append(disabled, target)
 		} else if addr, err := netip.ParseAddr(target); err == nil {
 			addresses.IPs = append(addresses.IPs, netip.PrefixFrom(addr, addr.BitLen()).String())
@@ -132,12 +151,23 @@ func saveDirectWhitelist(path string, records map[string]bool) error {
 		content = append(content, disabledTargetsMarker...)
 		content = append(content, comment...)
 	}
+	if len(remarks) > 0 {
+		comment, err := json.Marshal(remarks)
+		if err != nil {
+			return err
+		}
+		content = append(content, directRemarksMarker...)
+		content = append(content, comment...)
+	}
 	return writeManagedFile(path, append(content, '\n'))
 }
 
 func initDirectWhitelist(path string, demo bool) error {
 	if demo {
-		return saveDirectWhitelist(path, map[string]bool{"203.0.113.10": true, "desktop.example.com": false})
+		return saveDirectWhitelist(path, map[string]directTarget{
+			"203.0.113.10":        {Target: "203.0.113.10", Enabled: true},
+			"desktop.example.com": {Target: "desktop.example.com"},
+		})
 	}
 	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
 		return err
@@ -205,9 +235,10 @@ func (a *app) handleDirectWhitelist(w http.ResponseWriter, r *http.Request) {
 			replyError(http.StatusConflict, "该目标已在白名单中")
 			return
 		}
+		record.Remark = updateRemark(records[previous].Remark, record.Remark)
 		delete(records, previous)
 		if r.Method != http.MethodDelete {
-			records[record.Target] = record.Enabled
+			records[record.Target] = record
 		}
 		if err := saveDirectWhitelist(path, records); err != nil {
 			log.Printf("保存白名单: %v", err)
@@ -216,7 +247,7 @@ func (a *app) handleDirectWhitelist(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	for _, target := range slices.Sorted(maps.Keys(records)) {
-		view.Records = append(view.Records, directTarget{Target: target, Enabled: records[target]})
+		view.Records = append(view.Records, records[target])
 	}
 	writeJSON(w, http.StatusOK, view)
 }

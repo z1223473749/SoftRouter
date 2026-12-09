@@ -14,7 +14,7 @@ const removing = ref(null)
 function openEditor(record) {
   actionError.value = ''
   editing.value = record?.target || ''
-  form.value = record ? { ...record } : { target: '', enabled: true }
+  form.value = { target: '', enabled: true, remark: '', ...record }
 }
 
 function confirmDelete(record) {
@@ -63,7 +63,10 @@ defineExpose({ busy, load })
         <thead><tr><th>IP / 域名</th><th class="record-status">状态</th><th v-if="data?.editable" class="record-actions right">操作</th></tr></thead>
         <tbody>
           <tr v-for="record in data?.records" :key="record.target">
-            <td class="record-value"><strong>{{ record.target }}</strong></td>
+            <td class="record-value">
+              <strong>{{ record.target }}</strong>
+              <small v-if="record.remark" class="record-remark">{{ record.remark }}</small>
+            </td>
             <td><span class="health" :class="{ healthy: record.enabled }"><i class="dot"></i>{{ record.enabled ? '已启用' : '未启用' }}</span></td>
             <td v-if="data.editable" class="right">
               <div class="record-buttons">
@@ -87,6 +90,7 @@ defineExpose({ busy, load })
     <template #icon><ShieldCheck :size="23" /></template>
     <form class="record-form" @submit.prevent="save">
       <label>目标 IP 或域名<input v-model.trim="form.target" placeholder="例如 192.168.8.5 或 desktop.example.com" maxlength="254" autocapitalize="none" spellcheck="false" required autofocus :disabled="busy"></label>
+      <label>备注（选填）<input v-model.trim="form.remark" :disabled="busy"></label>
       <p>使用域名连接远程桌面时，Windows 的 DNS 查询需要经过软路由。</p>
       <label class="record-check"><input v-model="form.enabled" type="checkbox" :disabled="busy">启用直连</label>
       <p v-if="actionError" class="record-error" role="alert">{{ actionError }}</p>

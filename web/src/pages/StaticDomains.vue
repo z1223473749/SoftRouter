@@ -14,7 +14,7 @@ const removing = ref(null)
 function openEditor(record) {
   actionError.value = ''
   editing.value = record?.domain || ''
-  form.value = record ? { ...record } : { domain: '', ip: '', enabled: true }
+  form.value = { domain: '', ip: '', enabled: true, remark: '', ...record }
 }
 
 function confirmDelete(record) {
@@ -65,7 +65,10 @@ defineExpose({ busy, load })
         <thead><tr><th class="domain-name">域名<span class="domain-mobile-ip"> / IP 地址</span></th><th class="domain-address">IP 地址</th><th class="record-status">状态</th><th v-if="data?.editable" class="record-actions right">操作</th></tr></thead>
         <tbody>
           <tr v-for="record in data?.records" :key="record.domain">
-            <td class="record-value"><strong>{{ record.domain }}</strong><small class="domain-mobile-ip mono">{{ record.ip }}</small></td>
+            <td class="record-value">
+              <strong>{{ record.domain }}</strong><small class="domain-mobile-ip mono">{{ record.ip }}</small>
+              <small v-if="record.remark" class="record-remark">{{ record.remark }}</small>
+            </td>
             <td class="record-value domain-address mono">{{ record.ip }}</td>
             <td><span class="health" :class="{ healthy: record.enabled }"><i class="dot"></i>{{ record.enabled ? '已启用' : '已停用' }}</span></td>
             <td v-if="data.editable" class="right">
@@ -91,6 +94,7 @@ defineExpose({ busy, load })
     <form class="record-form" @submit.prevent="save">
       <label>域名<input v-model.trim="form.domain" placeholder="nas.example.com" maxlength="254" autocapitalize="none" spellcheck="false" required autofocus :disabled="busy"></label>
       <label>IP 地址<input v-model.trim="form.ip" placeholder="IPv4 或 IPv6" maxlength="45" autocapitalize="none" spellcheck="false" required :disabled="busy"></label>
+      <label>备注（选填）<input v-model.trim="form.remark" :disabled="busy"></label>
       <label class="record-check"><input v-model="form.enabled" type="checkbox" :disabled="busy">启用映射</label>
       <p v-if="actionError" class="record-error" role="alert">{{ actionError }}</p>
       <div class="dialog-actions">

@@ -65,6 +65,14 @@ func TestStaticDomainMappings(t *testing.T) {
 		len(view.Records) != 1 || view.Records[0] != want {
 		t.Fatalf("unexpected read-only view after reopening: %s", response.Body)
 	}
+	request("PUT", entry, `{"domain":"nas.example.com","ip":"fd00::5","enabled":false,"remark":" 办公室 NAS\n备用存储 "}`, nil, http.StatusOK)
+	assertFile("# disabled fd00::5\tnas.example.com\n# Remark: nas.example.com\t\"办公室 NAS\\n备用存储\"\n")
+	request("PUT", entry, disabled, nil, http.StatusOK)
+	if got, err := readStaticHosts(path); err != nil || got[want.Domain].Remark == nil || *got[want.Domain].Remark != "办公室 NAS\n备用存储" {
+		t.Fatalf("remark after writing without the field: %v, %v", got, err)
+	}
+	request("PUT", entry, `{"domain":"nas.example.com","ip":"fd00::5","enabled":false,"remark":""}`, nil, http.StatusOK)
+	assertFile("# disabled fd00::5\tnas.example.com\n")
 	request("DELETE", entry, "", readonly, http.StatusForbidden)
 	request("DELETE", entry, "", nil, http.StatusOK)
 	request("DELETE", entry, "", nil, http.StatusNotFound)

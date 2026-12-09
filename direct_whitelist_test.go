@@ -39,7 +39,10 @@ func TestDirectWhitelistPublishesOnlyEnabledTargets(t *testing.T) {
 	request("POST", endpoint, `{"target":"192.168.8.5:3389","enabled":true}`, false, http.StatusBadRequest)
 	request("POST", endpoint, `{"target":"FD00:0::5","enabled":true}`, false, http.StatusConflict)
 	request("HEAD", endpoint, "", true, http.StatusOK)
-	want := map[string]bool{"fd00::5": true, "desktop.example.com": false}
+	want := map[string]directTarget{
+		"fd00::5":             {Target: "fd00::5", Enabled: true},
+		"desktop.example.com": {Target: "desktop.example.com"},
+	}
 	if got, err := readDirectWhitelist(path); err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("persisted entries = %v, %v", got, err)
 	}
@@ -52,6 +55,10 @@ func TestDirectWhitelistPublishesOnlyEnabledTargets(t *testing.T) {
 		}
 	}
 	assertTargets(`"fd00::5/128"`, `"desktop.example.com"`)
+	request("PUT", endpoint+"/desktop.example.com", `{"target":"desktop.example.com","enabled":false,"remark":" 远程桌面\n办公室 "}`, false, http.StatusOK)
+	if got, err := readDirectWhitelist(path); err != nil || got["desktop.example.com"].Enabled || got["desktop.example.com"].Remark == nil || *got["desktop.example.com"].Remark != "远程桌面\n办公室" {
+		t.Fatalf("disabled entry with remark: %v, %v", got, err)
+	}
 	request("PUT", endpoint+"/desktop.example.com", `{"target":"desktop.example.com","enabled":true}`, false, http.StatusOK)
 	request("DELETE", endpoint+"/fd00%3A%3A5", "", false, http.StatusOK)
 	assertTargets(`"desktop.example.com"`, `"fd00::5/128"`)
@@ -59,4 +66,11 @@ func TestDirectWhitelistPublishesOnlyEnabledTargets(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertTargets(`"desktop.example.com"`, `"fd00::5/128"`)
+	if got, err := readDirectWhitelist(path); err != nil || !got["desktop.example.com"].Enabled || got["desktop.example.com"].Remark == nil || *got["desktop.example.com"].Remark != "远程桌面\n办公室" {
+		t.Fatalf("remark after enabling and reopening: %v, %v", got, err)
+	}
+	request("PUT", endpoint+"/desktop.example.com", `{"target":"desktop.example.com","enabled":true,"remark":""}`, false, http.StatusOK)
+	if got, err := readDirectWhitelist(path); err != nil || got["desktop.example.com"].Remark != nil {
+		t.Fatalf("remark after clearing: %v, %v", got, err)
+	}
 }

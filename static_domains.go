@@ -18,9 +18,10 @@ import (
 )
 
 type staticDomain struct {
-	Domain  string `json:"domain"`
-	IP      string `json:"ip"`
-	Enabled bool   `json:"enabled"`
+	Domain  string  `json:"domain"`
+	IP      string  `json:"ip"`
+	Enabled bool    `json:"enabled"`
+	Remark  *string `json:"remark,omitempty"`
 }
 
 type staticDomainList struct {
@@ -30,6 +31,7 @@ type staticDomainList struct {
 }
 
 const disabledHostPrefix = "# disabled "
+const staticRemarkPrefix = "# Remark: "
 
 var hostLabel = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 
@@ -84,6 +86,15 @@ func readStaticHosts(path string) (map[string]staticDomain, error) {
 	scanner := bufio.NewScanner(file)
 	for number := 1; scanner.Scan(); number++ {
 		line := strings.TrimSpace(scanner.Text())
+		if comment, ok := strings.CutPrefix(line, staticRemarkPrefix); ok {
+			domain, value, found := strings.Cut(comment, "\t")
+			record, exists := records[domain]
+			if !found || !exists || json.Unmarshal([]byte(value), &record.Remark) != nil {
+				return nil, fmt.Errorf("静态域名文件第 %d 行备注无效", number)
+			}
+			records[domain] = record
+			continue
+		}
 		line, disabled := strings.CutPrefix(line, disabledHostPrefix)
 		if !disabled && (line == "" || strings.HasPrefix(line, "#")) {
 			continue
@@ -113,8 +124,26 @@ func saveStaticHosts(path string, records map[string]staticDomain) error {
 			content.WriteString(disabledHostPrefix)
 		}
 		fmt.Fprintf(&content, "%s\t%s\n", record.IP, domain)
+		if record.Remark != nil {
+			remark, err := json.Marshal(record.Remark)
+			if err != nil {
+				return err
+			}
+			fmt.Fprintf(&content, "%s%s\t%s\n", staticRemarkPrefix, domain, remark)
+		}
 	}
 	return writeManagedFile(path, []byte(content.String()))
+}
+
+func updateRemark(previous, supplied *string) *string {
+	if supplied == nil {
+		return previous
+	}
+	value := strings.TrimSpace(*supplied)
+	if value == "" {
+		return nil
+	}
+	return &value
 }
 
 func writeManagedFile(path string, content []byte) error {
@@ -191,6 +220,7 @@ func (a *app) handleStaticDomains(w http.ResponseWriter, r *http.Request) {
 			replyError(http.StatusConflict, "该域名已有映射")
 			return
 		}
+		record.Remark = updateRemark(records[previous].Remark, record.Remark)
 		delete(records, previous)
 		if r.Method != http.MethodDelete {
 			records[record.Domain] = record

@@ -201,6 +201,7 @@ tbody tr:hover { background: #f7fbf9; cursor: pointer; }
 .managed-records table { min-width: 0; }
 .managed-records tbody tr:hover { cursor: default; }
 .record-value { white-space: normal; overflow-wrap: anywhere; }
+.record-remark { display: block; margin-top: 3px; color: var(--muted); }
 .domain-mobile-ip { display: none; }
 .record-status { width: 14%; }
 .record-actions { width: 124px; }
