@@ -1,27 +1,31 @@
 <script setup>
 import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { ArrowLeftRight, CircleHelp, ExternalLink, LayoutGrid, Network, RefreshCw, Server } from '@lucide/vue'
+import { ArrowLeftRight, CircleHelp, ExternalLink, Globe2, LayoutGrid, Network, RefreshCw, Server } from '@lucide/vue'
 import AppToast from './components/AppToast.vue'
 import ConnectionRecords from './pages/ConnectionRecords.vue'
 import NetworkOverview from './pages/NetworkOverview.vue'
+import StaticDomains from './pages/StaticDomains.vue'
 
 const links = [
   { id: 'overview', href: '#/overview', label: '网络概览', icon: LayoutGrid },
   { id: 'connections', href: '#/connections', label: '连接记录', icon: ArrowLeftRight },
+  { id: 'static-domains', href: '#/static-domains', label: '静态域名', icon: Globe2 },
 ]
 const activePage = ref(pageFromHash())
 const pageTitle = computed(() => links.find(link => link.id === activePage.value).label)
 const data = ref(null)
 const range = ref('24h')
 const refreshing = ref(false)
+const staticDomains = ref(null)
+const pageRefreshing = computed(() => activePage.value === 'static-domains' ? staticDomains.value?.busy : refreshing.value)
 const problem = ref('')
 const notice = ref(null)
 let timer
 let requestID = 0
 
 function pageFromHash() {
-  const hash = window.location.hash
-  return hash === '#/connections' || hash === '#connections' ? 'connections' : 'overview'
+  const id = window.location.hash.replace(/^#\/?/, '')
+  return links.find(link => link.id === id)?.id || 'overview'
 }
 
 function notify(message, tone = 'success') {
@@ -56,6 +60,14 @@ async function load({ spinner = false, acknowledge = false } = {}) {
 function setRange(value) {
   range.value = value
   load({ spinner: true })
+}
+
+function refresh() {
+  if (activePage.value === 'static-domains') {
+    staticDomains.value?.load(true)
+  } else {
+    load({ spinner: true, acknowledge: true })
+  }
 }
 
 function navigate() {
@@ -103,13 +115,14 @@ onUnmounted(() => {
           <span v-if="problem" class="live-badge" :title="problem"><i class="dot amber"></i>同步异常</span>
           <span v-else-if="data?.demo" class="demo-badge"><i class="dot"></i>演示数据</span>
           <span v-else-if="data" class="live-badge"><i class="dot" :class="data.routerOnline ? 'green' : 'gray'"></i>{{ data.routerOnline ? '采集在线' : '待连接路由' }}</span>
-          <button class="icon-button" aria-label="刷新数据" title="刷新数据" :disabled="refreshing" @click="load({ spinner: true, acknowledge: true })"><RefreshCw :size="17" :class="{ spin: refreshing }" /></button>
+          <button class="icon-button" aria-label="刷新数据" title="刷新数据" :disabled="pageRefreshing" @click="refresh"><RefreshCw :size="17" :class="{ spin: pageRefreshing }" /></button>
         </div>
       </header>
       <div class="content">
         <NetworkOverview v-if="activePage === 'overview'" :data="data" :range="range" @set-range="setRange" @reload="load()" @notify="notify" />
-        <ConnectionRecords v-else :data="data" />
-        <footer class="page-footer"><span>{{ activePage === 'overview' ? '流量来自 sing-box · 额度来自 AWS Lightsail 指标' : '连接记录来自 sing-box' }}</span><span>SoftRouter</span></footer>
+        <ConnectionRecords v-else-if="activePage === 'connections'" :data="data" />
+        <StaticDomains v-else ref="staticDomains" @notify="notify" />
+        <footer class="page-footer"><span>{{ activePage === 'overview' ? '流量来自 sing-box · 额度来自 AWS Lightsail 指标' : activePage === 'connections' ? '连接记录来自 sing-box' : '' }}</span><span>SoftRouter</span></footer>
       </div>
     </main>
     <AppToast :notice="notice" @dismiss="notice = null" />

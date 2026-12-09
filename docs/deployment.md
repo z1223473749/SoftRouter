@@ -116,6 +116,7 @@ sudo sysctl -p /etc/sysctl.d/80-softrouter.conf
   ],
   "route": {
     "auto_detect_interface": true,
+    "default_domain_resolver": "lan-dns",
     "rules": [
       { "inbound": "tun-in", "port": 53, "action": "hijack-dns" },
       { "ip_is_private": true, "action": "route", "outbound": "direct" },
@@ -305,7 +306,30 @@ sudo systemctl restart softrouter.service
 
 在 Lightsail 把新静态 IPv4 绑定到原实例后，SoftRouter 自动读取新地址。当 AWS 新地址与拨号地址不同时，从 SSH 转发的管理入口点击「应用 AWS 新 IP」，确认新旧地址。程序重新核对 AWS 地址并探测 Hysteria 2 出网，再更新目标节点的地址及 TUN 绕行条目。加载后复检，失败时尝试恢复原配置。换址后的 DNS A 记录也要同步更新，以便节点证书续期。
 
-## 8. 排查速查
+## 8. 静态域名解析
+
+在需要迁移主路由静态映射的软路由上，用 sing-box 1.14 或更新版本接入 SoftRouter 管理的专用 hosts 文件。以下路径适用于第 5 节的 systemd 配置及以 root 运行的 sing-box。如果 sing-box 使用独立服务账号，请选用两个服务均可访问的专用目录，确保 SoftRouter 可在目录内创建和原子替换文件，sing-box 可读取该文件。
+
+1. 在 `/etc/softrouter/config.json` 增加 `"static_hosts_path": "/var/lib/softrouter/static-hosts"`，升级并重启 `softrouter.service`。首次保存映射会创建文件。
+2. 在现有 sing-box 配置的 `dns.servers` 追加下列服务器，保留原有的默认 DNS 服务器。
+
+   ```json
+   { "type": "hosts", "tag": "softrouter-hosts", "path": "/var/lib/softrouter/static-hosts" }
+   ```
+
+3. 在 `dns.rules` 开头按下列顺序插入两条规则。静态映射的 A 和 AAAA 查询由 hosts 处理，HTTPS 和 SVCB 返回空应答，避免客户端使用上游的地址提示。其他查询继续匹配现有规则。[sing-box Hosts](https://sing-box.sagernet.org/configuration/dns/server/hosts/) · [DNS 规则动作](https://sing-box.sagernet.org/configuration/dns/rule_action/)
+
+   ```json
+   [
+     { "preferred_by": "softrouter-hosts", "query_type": ["HTTPS", "SVCB"], "action": "predefined", "rcode": "NOERROR" },
+     { "preferred_by": "softrouter-hosts", "query_type": ["A", "AAAA"], "action": "route", "server": "softrouter-hosts", "disable_cache": true, "rewrite_ttl": 30 }
+   ]
+   ```
+
+4. 用 `sudo sing-box check -c /etc/sing-box/config.json` 校验，按现有服务方式加载一次 sing-box 配置。之后在 SoftRouter 管理入口打开「静态域名」，新增原路由中的映射。sing-box 会在后续查询中刷新 hosts 文件，终端已有的 DNS 缓存会在过期后更新。内网只读入口可以查看映射。
+5. 在 DNS 查询已通过软路由的终端上执行 `nslookup whats.ws.qiuya.cc`。如果新增的是 `whats.ws.qiuya.cc → 192.168.8.5`，应看到该内网地址。停用或删除映射后，该域名回到原有 DNS 规则。
+
+## 9. 排查速查
 
 | 现象 | 检查 |
 | --- | --- |
@@ -315,3 +339,4 @@ sudo systemctl restart softrouter.service
 | 额度显示待同步 | 检查 IAM 权限、凭证到期时间、实例名和区域。新实例的指标也可能尚未上报 |
 | 内网端口访问失败 | 用 `ss -ltn 'sport = :8780'` 核对监听，用 `nginx -t` 核对站点和网段 |
 | IP 已绑但暂无应用按钮 | 核对 AWS 同步、SSH 管理入口、换址套接字是否启用，以及新旧地址是否确实不同 |
+| 静态域名已启用但仍返回原地址 | 检查终端 DNS 查询是否经过软路由、两个服务中的文件路径是否一致、hosts 规则是否在原 DNS 规则之前，以及终端 DNS 缓存 |

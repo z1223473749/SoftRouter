@@ -206,7 +206,7 @@ tbody tr:hover { background: #f7fbf9; cursor: pointer; }
   .node-list { grid-template-columns: repeat(2, minmax(0,1fr)); }
 }
 @media (max-width: 760px) {
-  .shell { grid-template-columns: 1fr; }
+  .shell { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
   .sidebar { display: flex; flex-direction: row; align-items: center; height: auto; padding: 11px 14px; position: sticky; border-right: 0; border-bottom: 1px solid var(--line); justify-content: space-between; gap: 7px; }
   .brand { margin: 0; font-size: 15px; gap: 7px; }
   .brand-icon { height: 33px; width: 33px; border-radius: 9px; }

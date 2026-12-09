@@ -1,0 +1,211 @@
+package main
+
+import (
+	"bufio"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"maps"
+	"net/http"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+)
+
+type staticDomain struct {
+	Domain  string `json:"domain"`
+	IP      string `json:"ip"`
+	Enabled bool   `json:"enabled"`
+}
+
+type staticDomainList struct {
+	Records    []staticDomain `json:"records"`
+	Configured bool           `json:"configured"`
+	Editable   bool           `json:"editable"`
+}
+
+const disabledHostPrefix = "# disabled "
+
+var hostLabel = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
+
+func (a *app) registerStaticDomains(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/static-domains", a.handleStaticDomains)
+	mux.HandleFunc("POST /api/static-domains", a.handleStaticDomains)
+	mux.HandleFunc("PUT /api/static-domains/{domain}", a.handleStaticDomains)
+	mux.HandleFunc("DELETE /api/static-domains/{domain}", a.handleStaticDomains)
+}
+
+func (record *staticDomain) normalize() string {
+	record.Domain = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(record.Domain), "."))
+	if len(record.Domain) > 253 {
+		return "域名不能超过 253 个字符"
+	}
+	for label := range strings.SplitSeq(record.Domain, ".") {
+		if !hostLabel.MatchString(label) {
+			return "请输入有效的域名，例如 nas.example.com"
+		}
+	}
+	if _, err := netip.ParseAddr(record.Domain); err == nil {
+		return "域名不能填写 IP 地址"
+	}
+	ip, err := netip.ParseAddr(strings.TrimSpace(record.IP))
+	if err != nil || ip.Zone() != "" {
+		return "请输入有效的 IPv4 或 IPv6 地址"
+	}
+	record.IP = ip.Unmap().String()
+	return ""
+}
+
+// The dedicated hosts file is also the persistent store. sing-box ignores the
+// commented records, so saving a change updates both views in one rename.
+func readStaticHosts(path string) (map[string]staticDomain, error) {
+	records := make(map[string]staticDomain)
+	file, err := os.Open(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return records, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	scanner := bufio.NewScanner(file)
+	for number := 1; scanner.Scan(); number++ {
+		line := strings.TrimSpace(scanner.Text())
+		line, disabled := strings.CutPrefix(line, disabledHostPrefix)
+		if !disabled && (line == "" || strings.HasPrefix(line, "#")) {
+			continue
+		}
+		fields := strings.Fields(line)
+		if len(fields) != 2 {
+			return nil, fmt.Errorf("静态域名文件第 %d 行需要 IP 和域名", number)
+		}
+		record := staticDomain{Domain: fields[1], IP: fields[0], Enabled: !disabled}
+		if problem := record.normalize(); problem != "" {
+			return nil, fmt.Errorf("静态域名文件第 %d 行: %s", number, problem)
+		}
+		if _, exists := records[record.Domain]; exists {
+			return nil, fmt.Errorf("静态域名文件第 %d 行的域名重复", number)
+		}
+		records[record.Domain] = record
+	}
+	return records, scanner.Err()
+}
+
+func saveStaticHosts(path string, records map[string]staticDomain) error {
+	var content strings.Builder
+	content.WriteString("# Managed by SoftRouter\n")
+	for _, domain := range slices.Sorted(maps.Keys(records)) {
+		record := records[domain]
+		if !record.Enabled {
+			content.WriteString(disabledHostPrefix)
+		}
+		fmt.Fprintf(&content, "%s\t%s\n", record.IP, domain)
+	}
+	file, err := os.CreateTemp(filepath.Dir(path), ".static-hosts-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(file.Name())
+	defer file.Close()
+	if _, err := file.WriteString(content.String()); err != nil {
+		return err
+	}
+	if err := file.Chmod(0644); err != nil {
+		return err
+	}
+	if err := file.Sync(); err != nil {
+		return err
+	}
+	if err := file.Close(); err != nil {
+		return err
+	}
+	return os.Rename(file.Name(), path)
+}
+
+func (a *app) handleStaticDomains(w http.ResponseWriter, r *http.Request) {
+	path := a.cfg.StaticHosts
+	read := r.Method == http.MethodGet || r.Method == http.MethodHead
+	view := staticDomainList{Records: []staticDomain{}, Configured: path != "",
+		Editable: path != "" && r.Header.Get(readOnlyHeader) != "1"}
+	replyError := func(status int, message string) {
+		writeJSON(w, status, map[string]string{"error": message})
+	}
+	if !read && !view.Editable {
+		if r.Header.Get(readOnlyHeader) == "1" {
+			replyError(http.StatusForbidden, "当前入口仅供查看")
+		} else {
+			replyError(http.StatusConflict, "软路由尚未配置静态域名解析")
+		}
+		return
+	}
+	if !view.Configured {
+		writeJSON(w, http.StatusOK, view)
+		return
+	}
+	var record staticDomain
+	if r.Method == http.MethodPost || r.Method == http.MethodPut {
+		decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
+		decoder.DisallowUnknownFields()
+		if decoder.Decode(&record) != nil || decoder.Decode(&struct{}{}) != io.EOF {
+			replyError(http.StatusBadRequest, "请求格式错误")
+			return
+		}
+		if problem := record.normalize(); problem != "" {
+			replyError(http.StatusBadRequest, problem)
+			return
+		}
+	}
+
+	a.staticDomainsMu.Lock()
+	defer a.staticDomainsMu.Unlock()
+	records, err := readStaticHosts(path)
+	if err != nil {
+		log.Printf("读取静态域名: %v", err)
+		replyError(http.StatusInternalServerError, "读取静态域名失败")
+		return
+	}
+	if !read {
+		previous := r.PathValue("domain")
+		if _, exists := records[previous]; previous != "" && !exists {
+			replyError(http.StatusNotFound, "此映射已变更，请刷新列表")
+			return
+		}
+		if _, exists := records[record.Domain]; exists && record.Domain != previous {
+			replyError(http.StatusConflict, "该域名已有映射")
+			return
+		}
+		delete(records, previous)
+		if r.Method != http.MethodDelete {
+			records[record.Domain] = record
+		}
+		if err := saveStaticHosts(path, records); err != nil {
+			log.Printf("保存静态域名: %v", err)
+			replyError(http.StatusInternalServerError, "保存静态域名失败")
+			return
+		}
+	}
+	for _, domain := range slices.Sorted(maps.Keys(records)) {
+		view.Records = append(view.Records, records[domain])
+	}
+	writeJSON(w, http.StatusOK, view)
+}
+
+func demoStaticHosts() (string, func(), error) {
+	dir, err := os.MkdirTemp("", "softrouter-demo-")
+	if err != nil {
+		return "", nil, err
+	}
+	cleanup := func() { os.RemoveAll(dir) }
+	path := filepath.Join(dir, "hosts")
+	record := staticDomain{Domain: "whats.ws.qiuya.cc", IP: "192.168.8.5", Enabled: true}
+	if err := saveStaticHosts(path, map[string]staticDomain{record.Domain: record}); err != nil {
+		cleanup()
+		return "", nil, err
+	}
+	return path, cleanup, nil
+}

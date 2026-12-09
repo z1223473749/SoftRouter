@@ -37,6 +37,7 @@ type config struct {
 	Database     string      `json:"database"`
 	Gateway      string      `json:"gateway"`
 	ClashURL     string      `json:"clash_url"`
+	StaticHosts  string      `json:"static_hosts_path"`
 	ClientCIDRs  []string    `json:"client_cidrs"`
 	Nodes        []nodeSpec  `json:"nodes"`
 	Groups       []groupSpec `json:"groups"`
@@ -130,6 +131,7 @@ type app struct {
 	networks         []netip.Prefix
 	mu               sync.Mutex
 	routeMu          sync.Mutex
+	staticDomainsMu  sync.Mutex
 	router           overview
 	connections      map[string]connectionRow
 	connectionSample map[string]connectionTransfer
@@ -169,6 +171,15 @@ func run() error {
 		if err != nil {
 			return fmt.Errorf("读取配置: %w", err)
 		}
+	}
+	if *demo {
+		var cleanup func()
+		var err error
+		cfg.StaticHosts, cleanup, err = demoStaticHosts()
+		if err != nil {
+			return err
+		}
+		defer cleanup()
 	}
 	if *listen != "" {
 		cfg.Listen = *listen
@@ -237,6 +248,7 @@ func run() error {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/overview", a.handleOverview)
 	mux.HandleFunc("POST /api/node-ip", a.handleNodeIP)
+	a.registerStaticDomains(mux)
 	mux.Handle("GET /", http.FileServerFS(assets))
 	server := &http.Server{Addr: cfg.Listen, Handler: a.protect(mux), ReadHeaderTimeout: 5 * time.Second}
 	go func() {
@@ -308,7 +320,8 @@ func (a *app) protect(next http.Handler) http.Handler {
 				return
 			}
 		}
-		if r.Method == http.MethodPost && r.Header.Get("Origin") != "" {
+		writes := r.Method == http.MethodPost || r.Method == http.MethodPut || r.Method == http.MethodDelete
+		if writes && r.Header.Get("Origin") != "" {
 			origin, err := url.Parse(r.Header.Get("Origin"))
 			if err != nil || origin.Host != r.Host {
 				http.Error(w, "来源不匹配", http.StatusForbidden)
