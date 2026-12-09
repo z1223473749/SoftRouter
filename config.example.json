@@ -1,0 +1,19 @@
+{
+  "listen": "127.0.0.1:8780",
+  "database": "traffic.db",
+  "gateway": "192.168.50.2",
+  "clash_url": "http://127.0.0.1:9090",
+  "client_cidrs": ["192.168.50.0/24"],
+  "nodes": [
+    { "id": "hy2-east", "name": "东部出口", "region": "us-east-1", "instance": "router-exit-east" },
+    { "id": "hy2-west", "name": "西部出口", "region": "us-west-2", "instance": "router-exit-west" }
+  ],
+  "groups": [
+    { "tag": "exit-east", "primary": "hy2-east" },
+    { "tag": "exit-west", "primary": "hy2-west" }
+  ],
+  "auto_failover": true,
+  "slow_ms": 1500,
+  "probe_url": "https://www.gstatic.com/generate_204",
+  "quota_switch_percent": 95
+}

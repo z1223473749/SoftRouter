@@ -1,0 +1,17 @@
+[Unit]
+Description=Apply validated SoftRouter node IP updates
+Requires=softrouter-node-ip.socket
+After=sing-box.service
+
+[Service]
+ExecStart=/usr/bin/python3 /opt/softrouter/softrouter-node-ip.py
+Restart=on-failure
+StateDirectory=softrouter-node-ip
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=full
+ReadWritePaths=/etc/sing-box /var/lib/sing-box
+ProtectHome=yes
+PrivateTmp=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK

@@ -1,0 +1,10 @@
+[Unit]
+Description=Restricted socket for SoftRouter Lightsail IP updates
+
+[Socket]
+ListenStream=/run/softrouter-node-ip.sock
+SocketMode=0660
+SocketGroup=softrouter-ip
+
+[Install]
+WantedBy=sockets.target
