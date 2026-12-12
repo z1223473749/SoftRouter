@@ -18,10 +18,12 @@ import (
 )
 
 type staticDomain struct {
-	Domain  string  `json:"domain"`
-	IP      string  `json:"ip"`
-	Enabled bool    `json:"enabled"`
-	Remark  *string `json:"remark,omitempty"`
+	Domain       string  `json:"domain"`
+	IP           string  `json:"ip"`
+	OpenVPNIP    *string `json:"openvpn_ip,omitempty"`
+	UsingOpenVPN bool    `json:"using_openvpn,omitempty"`
+	Enabled      bool    `json:"enabled"`
+	Remark       *string `json:"remark,omitempty"`
 }
 
 type staticDomainList struct {
@@ -32,6 +34,7 @@ type staticDomainList struct {
 
 const disabledHostPrefix = "# disabled "
 const staticRemarkPrefix = "# Remark: "
+const openVPNPrefix = "# OpenVPN: "
 
 var hostLabel = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 
@@ -52,7 +55,36 @@ func (record *staticDomain) normalize() string {
 		return "请输入有效的 IPv4 或 IPv6 地址"
 	}
 	record.Domain, record.IP = domain, ip.Unmap().String()
+	if record.OpenVPNIP == nil || strings.TrimSpace(*record.OpenVPNIP) == "" {
+		record.OpenVPNIP = nil
+		return ""
+	}
+	backup, err := netip.ParseAddr(strings.TrimSpace(*record.OpenVPNIP))
+	if err != nil || backup.Zone() != "" {
+		return "请输入有效的 OpenVPN 地址"
+	}
+	ip, backup = ip.Unmap(), backup.Unmap()
+	if !ip.IsPrivate() || !backup.IsPrivate() || ip.BitLen() != backup.BitLen() {
+		return "配置 OpenVPN 时，请使用同一 IP 版本的两个内网地址"
+	}
+	if ip == backup {
+		return "OpenVPN 地址不能与主地址相同"
+	}
+	value := backup.String()
+	record.OpenVPNIP = &value
 	return ""
+}
+
+func (record staticDomain) resolvedIP() string {
+	if record.UsingOpenVPN && record.Enabled && record.OpenVPNIP != nil {
+		return *record.OpenVPNIP
+	}
+	return record.IP
+}
+
+func (record staticDomain) samePair(other staticDomain) bool {
+	return record.IP == other.IP && record.OpenVPNIP != nil && other.OpenVPNIP != nil &&
+		*record.OpenVPNIP == *other.OpenVPNIP
 }
 
 func normalizeHostName(value string) (string, string) {
@@ -86,6 +118,23 @@ func readStaticHosts(path string) (map[string]staticDomain, error) {
 	scanner := bufio.NewScanner(file)
 	for number := 1; scanner.Scan(); number++ {
 		line := strings.TrimSpace(scanner.Text())
+		if comment, ok := strings.CutPrefix(line, openVPNPrefix); ok {
+			domain, pair, _ := strings.Cut(comment, "\t")
+			mainIP, vpnIP, valid := strings.Cut(pair, "\t")
+			record, exists := records[domain]
+			current := record.IP
+			if !valid || !exists || record.OpenVPNIP != nil {
+				return nil, fmt.Errorf("静态域名文件第 %d 行 OpenVPN 记录无效", number)
+			}
+			record.IP, record.OpenVPNIP = mainIP, &vpnIP
+			if record.normalize() != "" || record.OpenVPNIP == nil ||
+				(current != record.IP && current != *record.OpenVPNIP) {
+				return nil, fmt.Errorf("静态域名文件第 %d 行 OpenVPN 地址无效", number)
+			}
+			record.UsingOpenVPN = record.Enabled && current == *record.OpenVPNIP
+			records[domain] = record
+			continue
+		}
 		if comment, ok := strings.CutPrefix(line, staticRemarkPrefix); ok {
 			domain, value, found := strings.Cut(comment, "\t")
 			record, exists := records[domain]
@@ -123,7 +172,10 @@ func saveStaticHosts(path string, records map[string]staticDomain) error {
 		if !record.Enabled {
 			content.WriteString(disabledHostPrefix)
 		}
-		fmt.Fprintf(&content, "%s\t%s\n", record.IP, domain)
+		fmt.Fprintf(&content, "%s\t%s\n", record.resolvedIP(), domain)
+		if record.OpenVPNIP != nil {
+			fmt.Fprintf(&content, "%s%s\t%s\t%s\n", openVPNPrefix, domain, record.IP, *record.OpenVPNIP)
+		}
 		if record.Remark != nil {
 			remark, err := json.Marshal(record.Remark)
 			if err != nil {
@@ -196,10 +248,6 @@ func (a *app) handleStaticDomains(w http.ResponseWriter, r *http.Request) {
 			replyError(http.StatusBadRequest, "请求格式错误")
 			return
 		}
-		if problem := record.normalize(); problem != "" {
-			replyError(http.StatusBadRequest, problem)
-			return
-		}
 	}
 
 	a.staticDomainsMu.Lock()
@@ -216,13 +264,26 @@ func (a *app) handleStaticDomains(w http.ResponseWriter, r *http.Request) {
 			replyError(http.StatusNotFound, "此映射已变更，请刷新列表")
 			return
 		}
-		if _, exists := records[record.Domain]; exists && record.Domain != previous {
-			replyError(http.StatusConflict, "该域名已有映射")
-			return
-		}
-		record.Remark = updateRemark(records[previous].Remark, record.Remark)
-		delete(records, previous)
-		if r.Method != http.MethodDelete {
+		if r.Method == http.MethodDelete {
+			delete(records, previous)
+		} else {
+			old := records[previous]
+			// Old clients omit the new field. An explicit empty string removes it.
+			if record.OpenVPNIP == nil {
+				record.OpenVPNIP = old.OpenVPNIP
+			}
+			if problem := record.normalize(); problem != "" {
+				replyError(http.StatusBadRequest, problem)
+				return
+			}
+			if _, exists := records[record.Domain]; exists && record.Domain != previous {
+				replyError(http.StatusConflict, "该域名已有映射")
+				return
+			}
+			record.Remark = updateRemark(old.Remark, record.Remark)
+			// Only the monitor can choose the published address.
+			record.UsingOpenVPN = old.UsingOpenVPN && record.Enabled && record.samePair(old)
+			delete(records, previous)
 			records[record.Domain] = record
 		}
 		if err := saveStaticHosts(path, records); err != nil {

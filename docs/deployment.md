@@ -329,6 +329,14 @@ sudo systemctl restart softrouter.service
 4. 用 `sudo sing-box check -c /etc/sing-box/config.json` 校验，按现有服务方式加载一次 sing-box 配置。之后在 SoftRouter 管理入口打开「静态域名」，新增原路由中的映射。sing-box 会在后续查询中刷新 hosts 文件，终端已有的 DNS 缓存会在过期后更新。内网只读入口可以查看映射。
 5. 在 DNS 查询已通过软路由的终端上执行 `nslookup whats.ws.qiuya.cc`。如果新增的是 `whats.ws.qiuya.cc → 192.168.8.5`，应看到该内网地址。停用或删除映射后，该域名回到原有 DNS 规则。
 
+### 可选的 OpenVPN 备用地址
+
+在「静态域名」中编辑已有记录，保留「IP 地址」作为主地址，在「OpenVPN 地址」填写同一台主机的 VPN 内网地址。两者需要是同一 IP 版本的不同私有地址。留空或清空后只使用主地址。升级不会修改既有记录。
+
+- 仅启用且配置了备用地址的记录参与检测。SoftRouter 每 5 秒从软路由测试主地址的 TCP 80 端口，连续 3 次失败且备用地址的端口可连接时才切换。主地址连续 3 次可连接后切回。两端都不可用时保留当前解析。演示模式不发起网络检测。
+- hosts 文件中每个域名只发布一个地址，主备配置保存在对应的 `# OpenVPN:` 注释中。列表状态标识当前发布的地址。已缓存的 DNS 答案要等 TTL 到期，已有连接需要重新建立。
+- 使用前确保 VPN 地址稳定、终端的网关能路由到 VPN 网段，并从实际终端验证服务可用性。软路由能连通该端口只说明它自身的路径可达。此功能不修改 VPN、转发规则或客户端路由。
+
 ## 9. 直连白名单
 
 1. 在 `/etc/softrouter/config.json` 增加 `"direct_whitelist_path": "/var/lib/softrouter/direct-whitelist.json"`，升级并启动 SoftRouter，使其创建规则文件。sing-box 服务需能够读取该文件。该文件由 SoftRouter 管理，编辑时自动原子替换。[本地规则集](https://sing-box.sagernet.org/configuration/rule-set/)

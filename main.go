@@ -252,6 +252,9 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if !a.demo {
+		if cfg.StaticHosts != "" {
+			go a.monitorStaticDomains(ctx)
+		}
 		if cfg.ClashURL != "" {
 			go a.collectRouter(ctx)
 			go a.monitorRoutes(ctx)
