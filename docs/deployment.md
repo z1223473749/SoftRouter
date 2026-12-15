@@ -367,3 +367,18 @@ sudo systemctl restart softrouter.service
 | IP 已绑但暂无应用按钮 | 核对 AWS 同步、SSH 管理入口、换址套接字是否启用，以及新旧地址是否确实不同 |
 | 静态域名已启用但仍返回原地址 | 检查终端 DNS 查询是否经过软路由、两个服务中的文件路径是否一致、hosts 规则是否在原 DNS 规则之前，以及终端 DNS 缓存 |
 | 远程桌面仍走代理 | 核对 Windows 实际连接的是目标还是远程桌面网关、域名查询是否经过软路由，以及直连白名单规则是否位于代理规则之前 |
+
+### AWS 控制台静态资源的 HTTP/3 回退
+
+如果控制台长时间只显示 AWS 标志，先在浏览器的网络面板确认 `console.awsstatic.com` 下的大文件通过 HTTP/3 下载缓慢，并对比同一文件的 HTTP/2 耗时。只有走代理的 QUIC 明显更慢时，才建议应用此规则。
+
+1. 备份现有配置到 sing-box 加载目录之外。把 [aws-console-http2.json](../deploy/aws-console-http2.json) 中的**单条规则**插入 `route.rules`，放在协议识别、内网、国内及直连白名单规则之后，第一条设备分组或代理规则之前。按实际 TUN 标签替换 `tun-in`。不要将片段作为独立配置放入 `/etc/sing-box`。
+2. 网关需要能识别目标域名。已有覆盖 UDP 443 的 `sniff` 规则时直接复用。使用第 3 节的最小示例时，先在回退规则前加上以下 QUIC 识别规则。
+
+   ```json
+   { "inbound": "tun-in", "network": "udp", "port": 443, "action": "sniff", "sniffer": "quic", "timeout": "300ms" }
+   ```
+
+3. 按服务实际启动参数校验配置。使用配置目录的服务可执行 `sudo sing-box -D /var/lib/sing-box -C /etc/sing-box check`。通过后再执行 `sudo systemctl reload sing-box`，已有连接可能短暂重连。
+4. 打开新的 AWS 控制台页面，在网络面板禁用缓存后重新加载。确认大文件通过 TCP（通常为 `h2`）完整返回，双节点仍健康。该规则仅拒绝指定域名的 UDP 443，客户端需支持 TCP 回退。Hysteria 2 出站本身继续使用 UDP。
+5. 如需回滚，移除本次插入的回退规则和仅为它新增的识别规则，保留已有的 `sniff`。重新校验并加载配置。

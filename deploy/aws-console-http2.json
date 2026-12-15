@@ -1,0 +1,7 @@
+{
+  "inbound": "tun-in",
+  "network": "udp",
+  "port": 443,
+  "domain_suffix": "console.awsstatic.com",
+  "action": "reject"
+}
